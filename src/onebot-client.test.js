@@ -283,3 +283,17 @@ test('OneBotClient stop prevents an in-flight history poll from rescheduling', a
   assert.equal(timers.timers[1].cleared, true);
   assert.equal(client.historyPollTimer, null);
 });
+
+test('group ingress drops events explicitly dated before startup', async () => {
+  const client = new OneBotClient({
+    eventUrl: 'ws://example.invalid', apiUrl: 'ws://example.invalid',
+    startedAtMs: 200_500, logger: { error() {} },
+  });
+  const received = [];
+  client.onGroupMessage(async event => { received.push(event.message_id); });
+  const base = { post_type: 'message', message_type: 'group', group_id: 10001 };
+  client.routeEvent({ ...base, message_id: 1, time: 199 });
+  client.routeEvent({ ...base, message_id: 2, time: 200 });
+  client.routeEvent({ ...base, message_id: 3 });
+  assert.deepEqual(received, [2, 3]);
+});

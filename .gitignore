@@ -6,3 +6,9 @@ run/
 persist/
 config/*.runtime.json
 config/ignored-users.json
+
+/role/
+/config/group-rules.json
+/config/group-prompts.json
+/config/cron-reminders.json
+/config/cron-reminders.csv

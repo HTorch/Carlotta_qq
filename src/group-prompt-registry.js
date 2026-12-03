@@ -1,7 +1,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { readRoleDocument } from './role-document.js';
 
 const MAX_PROMPT_CHARS = 4000;
+const MAX_FILE_PROMPT_CHARS = 50000;
 const GROUP_ID_PATTERN = /^\d{5,12}$/u;
 
 function validatePromptText(prompt) {
@@ -39,14 +41,17 @@ function normalizeSnapshot(value) {
 }
 
 export class GroupPromptRegistry {
-  constructor({ filePath }) {
+  constructor({ filePath, roleDirectory = path.join(path.dirname(filePath), '..', 'role') }) {
     this.filePath = filePath;
+    this.roleDirectory = roleDirectory;
     this.prompts = new Map();
+    this.rolePrompts = new Map();
     this.writeQueue = Promise.resolve();
   }
 
   get(groupId) {
-    return this.prompts.get(String(groupId)) ?? null;
+    const key = String(groupId);
+    return this.rolePrompts.get(key) ?? this.prompts.get(key) ?? null;
   }
 
   getPrompt(groupId) {
@@ -61,16 +66,54 @@ export class GroupPromptRegistry {
     try {
       const content = await fs.readFile(this.filePath, 'utf8');
       const snapshot = normalizeSnapshot(JSON.parse(content));
+      const roleSnapshot = await this.loadRoleFiles();
       this.replaceSnapshot(snapshot);
+      this.rolePrompts = new Map(Object.entries(roleSnapshot));
       return { ok: true };
     } catch (error) {
       if (error?.code === 'ENOENT') {
-        this.replaceSnapshot({});
-        return { ok: true };
+        try {
+          const snapshot = {};
+          const roleSnapshot = await this.loadRoleFiles();
+          this.replaceSnapshot(snapshot);
+          this.rolePrompts = new Map(Object.entries(roleSnapshot));
+          return { ok: true };
+        } catch (roleError) {
+          return { ok: false, error: roleError };
+        }
       }
 
       return { ok: false, error };
     }
+  }
+
+  async loadRoleFiles() {
+    const snapshot = {};
+    let groupEntries;
+    try {
+      groupEntries = await fs.readdir(this.roleDirectory, { withFileTypes: true });
+    } catch (error) {
+      if (error?.code === 'ENOENT') return snapshot;
+      throw error;
+    }
+    for (const groupEntry of groupEntries) {
+      if (!groupEntry.isDirectory() || !GROUP_ID_PATTERN.test(groupEntry.name)) continue;
+      const groupDirectory = path.join(this.roleDirectory, groupEntry.name);
+      const files = (await fs.readdir(groupDirectory, { withFileTypes: true }))
+        .filter((entry) => entry.isFile() && !entry.name.startsWith('~$') && /\.(md|docx)$/iu.test(entry.name))
+        .map((entry) => entry.name)
+        .sort();
+      if (files.length > 1) {
+        throw new Error(`group ${groupEntry.name} must have only one role file (.md or .docx)`);
+      }
+      if (files.length === 0) continue;
+      const markdown = await readRoleDocument(path.join(groupDirectory, files[0]));
+      if (!markdown.trim() || Array.from(markdown).length > MAX_FILE_PROMPT_CHARS) {
+        throw new Error(`role document for group ${groupEntry.name} must be non-empty and at most ${MAX_FILE_PROMPT_CHARS} characters`);
+      }
+      snapshot[groupEntry.name] = markdown;
+    }
+    return snapshot;
   }
 
   async set(groupId, prompt) {

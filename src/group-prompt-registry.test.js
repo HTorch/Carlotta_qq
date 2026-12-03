@@ -16,16 +16,16 @@ test('GroupPromptRegistry starts empty when its file is missing and persists set
 
   try {
     const registry = new GroupPromptRegistry({ filePath: file });
-    assert.equal(registry.get('300001'), null);
+    assert.equal(registry.get('10001'), null);
 
-    await registry.set('300001', '保留 | 内部分隔符');
-    assert.equal(registry.get('300001'), '保留 | 内部分隔符');
+    await registry.set('10001', '保留 | 内部分隔符');
+    assert.equal(registry.get('10001'), '保留 | 内部分隔符');
     assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), {
-      groups: { '300001': '保留 | 内部分隔符' },
+      groups: { '10001': '保留 | 内部分隔符' },
     });
 
-    await registry.clear('300001');
-    assert.equal(registry.get('300001'), null);
+    await registry.clear('10001');
+    assert.equal(registry.get('10001'), null);
     assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { groups: {} });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -37,20 +37,38 @@ test('GroupPromptRegistry keeps the last-known-good snapshot after invalid reloa
 
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify({ groups: { '300001': '有效 prompt' } }), 'utf8');
+    fs.writeFileSync(file, JSON.stringify({ groups: { '10001': '有效 prompt' } }), 'utf8');
     const registry = new GroupPromptRegistry({ filePath: file });
     await registry.initialize();
-    assert.equal(registry.get('300001'), '有效 prompt');
+    assert.equal(registry.get('10001'), '有效 prompt');
 
     fs.writeFileSync(file, '{ invalid', 'utf8');
     const invalidJson = await registry.reloadFromDisk();
     assert.equal(invalidJson.ok, false);
-    assert.equal(registry.get('300001'), '有效 prompt');
+    assert.equal(registry.get('10001'), '有效 prompt');
 
-    fs.writeFileSync(file, JSON.stringify({ groups: { '300001': 123 } }), 'utf8');
+    fs.writeFileSync(file, JSON.stringify({ groups: { '10001': 123 } }), 'utf8');
     const invalidSchema = await registry.reloadFromDisk();
     assert.equal(invalidSchema.ok, false);
-    assert.equal(registry.get('300001'), '有效 prompt');
+    assert.equal(registry.get('10001'), '有效 prompt');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('GroupPromptRegistry loads one markdown role per group with precedence over JSON', async () => {
+  const { dir, file } = createTempPromptPath();
+  const roleFile = path.join(dir, 'role', '10001', 'Example role.md');
+
+  try {
+    fs.mkdirSync(path.dirname(roleFile), { recursive: true });
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ groups: { '10001': '旧 prompt' } }), 'utf8');
+    fs.writeFileSync(roleFile, '# Example role\n保持群友语气。', 'utf8');
+    const registry = new GroupPromptRegistry({ filePath: file, roleDirectory: path.join(dir, 'role') });
+
+    await registry.initialize();
+    assert.equal(registry.get('10001'), '# Example role\n保持群友语气。');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

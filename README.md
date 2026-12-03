@@ -48,3 +48,11 @@ Shutdown is graceful and idempotent. It stops reconnect and history-poll timers,
 ## License
 
 This release is intended as an open-source learning and reuse package under the [MIT License](LICENSE).
+
+## Local role files
+
+Place one Markdown or DOCX file per group in `role/<group-id>/`. It takes precedence over the saved group prompt on load. The role directory is local and ignored by Git.
+
+OneBot ignores events dated before the startup second, and its event logs omit message bodies. Events in the startup second or without a usable timestamp remain eligible.
+
+To configure optional chat fallbacks, set each slot’s base URL, key, and model in your local settings. The runtime tries the primary API, slot 1, then slot 2, with separate credentials and a shared deadline.

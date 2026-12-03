@@ -101,36 +101,57 @@ function parseMessageContent(responsePayload) {
   return '';
 }
 
-async function fetchWithTimeout(fetchImpl, url, init) {
+async function requestChat(fetchImpl, provider, messages, timeoutMs) {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), CHAT_API_TIMEOUT_MS);
-
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetchImpl(url, { ...init, signal: controller.signal });
-  } catch (error) {
-    const message = String(error?.message ?? error ?? '');
-    if (error?.name === 'AbortError' || /aborted|timed out/i.test(message)) {
-      throw new Error(`Chat API request timed out after ${CHAT_API_TIMEOUT_MS / 1000}s`);
+    const response = await fetchImpl(`${provider.baseUrl}/chat/completions`, {
+      method: 'POST',
+      redirect: 'error',
+      headers: {
+        Authorization: `Bearer ${provider.apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      signal: controller.signal,
+      body: JSON.stringify({ model: provider.model, messages, stream: false }),
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`Chat API HTTP ${response.status}`);
     }
-
-    throw error;
+    const text = await response.text();
+    let payload;
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      throw new Error('Chat API returned an invalid JSON response');
+    }
+    const content = parseMessageContent(payload);
+    if (!content) throw new Error('Chat API returned unsupported payload');
+    return content;
+  } catch (error) {
+    if (controller.signal.aborted || error?.name === 'AbortError') {
+      throw new Error(`Chat API request timed out after ${Math.ceil(timeoutMs / 1000)}s`);
+    }
+    if (/^Chat API /u.test(error?.message ?? '')) throw error;
+    throw new Error('Chat API connection failed');
   } finally {
-    clearTimeout(timeoutId);
+    clearTimeout(timer);
   }
 }
 
-async function readErrorMessage(response) {
-  const text = await response.text();
-  if (!text.trim()) {
-    return `Chat API HTTP ${response.status}`;
+function readFallbackProviders() {
+  const providers = [];
+  for (const slot of [1, 2]) {
+    const prefix = `CHAT_FALLBACK_${slot}_`;
+    const baseUrl = normalizeBaseUrl(readConfigValue(`${prefix}API_BASE_URL`));
+    const apiKey = readConfigValue(`${prefix}API_KEY`);
+    const model = readConfigValue(`${prefix}MODEL`);
+    if (baseUrl && apiKey && apiKey !== 'replace_me' && model && model !== 'replace_me') {
+      providers.push({ baseUrl, apiKey, model });
+    }
   }
-
-  try {
-    const payload = JSON.parse(text);
-    return payload?.error?.message || payload?.message || `Chat API HTTP ${response.status}`;
-  } catch {
-    return text.slice(0, 500);
-  }
+  return providers;
 }
 
 export class ChatService {
@@ -232,40 +253,19 @@ export class ChatService {
       throw new Error('Missing chat messages');
     }
 
-    const response = await fetchWithTimeout(fetchImpl, `${baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model,
-        messages: normalizedMessages,
-        stream: false,
-      }),
-    });
-
-    if (!response.ok) {
-      throw new Error(await readErrorMessage(response));
+    const providers = [{ baseUrl, apiKey, model }, ...readFallbackProviders()];
+    const deadline = Date.now() + CHAT_API_TIMEOUT_MS;
+    let lastError;
+    for (const provider of providers) {
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) break;
+      const timeoutMs = providers.length === 1 ? remainingMs : Math.min(remainingMs, 30_000);
+      try {
+        return await requestChat(fetchImpl, provider, normalizedMessages, timeoutMs);
+      } catch (error) {
+        lastError = error;
+      }
     }
-
-    const text = await response.text();
-    if (!text.trim()) {
-      throw new Error('Chat API returned empty response');
-    }
-
-    let payload;
-    try {
-      payload = JSON.parse(text);
-    } catch {
-      throw new Error(`Chat API returned non-JSON success response: ${text.slice(0, 200)}`);
-    }
-
-    const content = parseMessageContent(payload);
-    if (!content) {
-      throw new Error('Chat API returned unsupported payload');
-    }
-
-    return content;
+    throw lastError ?? new Error('Chat API request timed out');
   }
 }

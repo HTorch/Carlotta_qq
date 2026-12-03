@@ -49,6 +49,7 @@ export class OneBotClient {
     accessToken,
     logger,
     autoReconnect = false,
+    startedAtMs = Date.now(),
     webSocketFactory = WebSocket,
     reconnectBaseDelayMs = RECONNECT_BASE_DELAY_MS,
     reconnectMaxDelayMs = RECONNECT_MAX_DELAY_MS,
@@ -59,6 +60,7 @@ export class OneBotClient {
     this.apiUrl = createUrlWithToken(apiUrl, accessToken);
     this.logger = logger;
     this.autoReconnect = autoReconnect;
+    this.startedAtSecond = Math.floor(startedAtMs / 1000);
     this.webSocketFactory = webSocketFactory;
     this.reconnectBaseDelayMs = reconnectBaseDelayMs;
     this.reconnectMaxDelayMs = reconnectMaxDelayMs;
@@ -311,7 +313,7 @@ export class OneBotClient {
               sub_type: event.sub_type,
               group_id: event.group_id,
               user_id: event.user_id,
-              raw_message: event.raw_message,
+              message_id: event.message_id ?? event.message_seq,
             }));
           }
           this.routeEvent(event);
@@ -474,6 +476,11 @@ export class OneBotClient {
   routeEvent(event) {
     const isGroupMessage = event.post_type === 'message' || event.post_type === 'message_sent';
     if (!isGroupMessage || event.message_type !== 'group') {
+      return;
+    }
+
+    const eventTime = Number(event.time);
+    if (Number.isSafeInteger(eventTime) && eventTime > 0 && eventTime < this.startedAtSecond) {
       return;
     }
 

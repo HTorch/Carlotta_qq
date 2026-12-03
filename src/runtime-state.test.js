@@ -20,11 +20,13 @@ test('claimBotRuntime creates a lock, refreshes it, and releases it', async () =
   });
 
   const lockPath = runtime.lockPath;
+  const staleTime = new Date(Date.now() - 10_000);
+  await fs.utimes(lockPath, staleTime, staleTime);
   const firstStat = await fs.stat(lockPath);
   await runtime.touch();
   const secondStat = await fs.stat(lockPath);
 
-  assert.ok(secondStat.mtimeMs >= firstStat.mtimeMs);
+  assert.ok(secondStat.mtimeMs > firstStat.mtimeMs);
 
   await runtime.release();
   await assert.rejects(fs.stat(lockPath));

@@ -63,3 +63,6 @@ Every file in this directory is intentionally listed below. The manifest exclude
 - `src/rule-registry.js`
 - `src/runtime-state.js`
 - `src/runtime-state.test.js`
+
+- `src/role-document.js`
+- `src/index.test.js`

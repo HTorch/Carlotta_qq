@@ -85,6 +85,11 @@ export function formatBeijingMinute(timestamp) {
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')} ${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
 }
 
+export function formatBeijingSecond(timestamp) {
+  const seconds = new Date(timestamp + SHANGHAI_OFFSET_MS).getUTCSeconds();
+  return formatBeijingMinute(timestamp) + (seconds ? `:${String(seconds).padStart(2, '0')}` : '');
+}
+
 export function getFirstFutureRun({ firstRunAt, intervalMs, now }) {
   const nowTimestamp = Number(now);
   if (!Number.isFinite(firstRunAt) || !Number.isFinite(intervalMs) || intervalMs <= 0 || !Number.isFinite(nowTimestamp)) {
@@ -99,7 +104,7 @@ export function getFirstFutureRun({ firstRunAt, intervalMs, now }) {
   return firstRunAt + skippedRuns * intervalMs;
 }
 
-export function parseCronSchedule(commandText, { now }) {
+export function parseCronSchedule(commandText, { now, allowEmptyContent = false }) {
   const currentMinute = getMinuteTimestamp(now);
   if (currentMinute === null) {
     return rejected('cron 当前时间无效');
@@ -112,7 +117,7 @@ export function parseCronSchedule(commandText, { now }) {
 
   const scheduleText = String(commandText).slice(0, delimiter).trim();
   const content = String(commandText).slice(delimiter + 1);
-  if (!content.trim()) {
+  if (!content.trim() && !allowEmptyContent) {
     return rejected('cron 正文不能为空');
   }
 

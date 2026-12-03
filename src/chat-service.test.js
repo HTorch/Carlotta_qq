@@ -274,3 +274,34 @@ test('ChatService clearTranscript clears only one per-group transcript', () => {
   assert.deepEqual(service.getTranscript(7), []);
   assert.deepEqual(service.getTranscript(8), [{ role: 'user', content: '要保留' }]);
 });
+
+test('chat falls through to the next API with that provider’s credentials', async (t) => {
+  const options = { CHAT_FALLBACK_1_API_BASE_URL: 'https://backup.example.invalid/v1',
+    CHAT_FALLBACK_1_API_KEY: 'backup-fixture', CHAT_FALLBACK_1_MODEL: 'backup-model' };
+  for (const [key, value] of Object.entries(options)) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  const calls = [];
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  globalThis.fetch = async (url, init) => {
+    calls.push([url, init.headers.Authorization, JSON.parse(init.body).model]);
+    return calls.length === 1
+      ? { ok: false, status: 502 }
+      : { ok: true, text: async () => '{"choices":[{"message":{"content":"ok"}}]}' };
+  };
+  const reply = await new ChatService().completeChat({
+    messages: [{ role: 'user', content: 'hi' }], baseUrl: 'https://main.example.invalid/v1',
+    apiKey: 'main-fixture', model: 'main-model',
+  });
+  assert.equal(reply, 'ok');
+  assert.deepEqual(calls, [
+    ['https://main.example.invalid/v1/chat/completions', 'Bearer main-fixture', 'main-model'],
+    ['https://backup.example.invalid/v1/chat/completions', 'Bearer backup-fixture', 'backup-model'],
+  ]);
+});
